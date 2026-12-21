@@ -66,7 +66,12 @@ unsigned int host_warp_size()
 /// At device side this constant is available at compile time.
 ///
 /// It is constant for a device.
+#ifdef __HIP_PLATFORM_SPIRV__
+// Host-side constexpr initializers call this; the value is a compile-time constant on SPIR-V.
+ROCPRIM_HOST_DEVICE ROCPRIM_INLINE
+#else
 ROCPRIM_DEVICE ROCPRIM_INLINE
+#endif
 constexpr unsigned int device_warp_size()
 {
     return ROCPRIM_DEVICE_WARP_SIZE;
