@@ -24,6 +24,7 @@
 
 // required rocprim headers
 #include <rocprim/intrinsics/thread.hpp>
+#include <rocprim/thread/thread_load.hpp>
 
 #include "test_utils.hpp"
 
@@ -218,4 +219,48 @@ TYPED_TEST(RocprimThreadTests, FlatBlockID)
         ASSERT_NO_FATAL_FAILURE(test_utils::assert_eq(output, expected));
         HIP_CHECK(hipFree(device_output));
     }
+}
+
+// Block 0 flips a word between 0 and all ones; the other blocks must never read a mix of both.
+__global__
+void thread_load_torn_kernel(uint32_t* word, uint32_t* torn)
+{
+    if(rocprim::flat_block_id<32, 1, 1>() == 0)
+    {
+        for(int i = 0; i < 20000; i++)
+        {
+            atomicExch(word, (i & 1) ? 0u : ~0u);
+        }
+    }
+    else
+    {
+        uint32_t mixed = 0;
+        for(int i = 0; i < 5000; i++)
+        {
+            const uint32_t value = rocprim::thread_load<rocprim::load_volatile>(word);
+            mixed += value != 0u && value != ~0u;
+        }
+        atomicAdd(torn, mixed);
+    }
+}
+
+TEST(RocprimThreadLoadTests, VolatileLoadIsNotTorn)
+{
+    int device_id = test_common_utils::obtain_device_from_ctest();
+    SCOPED_TRACE(testing::Message() << "with device_id= " << device_id);
+    HIP_CHECK(hipSetDevice(device_id));
+
+    // data[0] is the shared word, data[1] counts the mixed values
+    uint32_t* data;
+    HIP_CHECK(hipMalloc(&data, 2 * sizeof(uint32_t)));
+    HIP_CHECK(hipMemset(data, 0, 2 * sizeof(uint32_t)));
+
+    hipLaunchKernelGGL(HIP_KERNEL_NAME(thread_load_torn_kernel), 64, 32, 0, 0, data, data + 1);
+    HIP_CHECK(hipGetLastError());
+
+    uint32_t torn;
+    HIP_CHECK(hipMemcpy(&torn, data + 1, sizeof(uint32_t), hipMemcpyDeviceToHost));
+    ASSERT_EQ(torn, 0u);
+
+    HIP_CHECK(hipFree(data));
 }
