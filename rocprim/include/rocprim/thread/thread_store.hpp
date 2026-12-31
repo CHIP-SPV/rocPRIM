@@ -33,6 +33,8 @@
 
 #include "../config.hpp"
 
+#include <type_traits>
+
 BEGIN_ROCPRIM_NAMESPACE
 
 enum cache_store_modifier
@@ -48,10 +50,24 @@ enum cache_store_modifier
 namespace detail
 {
 
+template<typename T>
+ROCPRIM_DEVICE __forceinline__ void thread_store_access(void * ptr, T val, std::true_type /* volatile */)
+{
+    *static_cast<volatile T*>(ptr) = val;
+}
+
+template<typename T>
+ROCPRIM_DEVICE __forceinline__ void thread_store_access(void * ptr, T val, std::false_type)
+{
+    // The cast keeps T's alignment; from void* the copy is split into bytes.
+    __builtin_memcpy(static_cast<T*>(ptr), &val, sizeof(T));
+}
+
 template<cache_store_modifier MODIFIER = store_default, typename T>
 ROCPRIM_DEVICE __forceinline__ void AsmThreadStore(void * ptr, T val)
 {
-    __builtin_memcpy(ptr, &val, sizeof(T));
+    detail::thread_store_access<T>(
+        ptr, val, std::integral_constant<bool, MODIFIER == store_volatile && std::is_arithmetic<T>::value>{});
 }
 
 #if ROCPRIM_THREAD_STORE_USE_CACHE_MODIFIERS == 1
