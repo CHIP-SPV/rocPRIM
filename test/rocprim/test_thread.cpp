@@ -27,6 +27,11 @@
 
 #include "test_utils.hpp"
 
+#include <rocprim/thread/thread_load.hpp>
+#include <rocprim/thread/thread_store.hpp>
+
+#include <iterator>
+
 template<
     unsigned int BlockSizeX,
     unsigned int BlockSizeY,
@@ -140,6 +145,56 @@ TYPED_TEST(RocprimThreadTests, FlatBlockThreadID)
         ASSERT_NO_FATAL_FAILURE(test_utils::assert_eq(output, expected));
         HIP_CHECK(hipFree(device_output));
     }
+}
+
+struct thread_load_pointer_iterator
+{
+    using value_type        = unsigned int;
+    using difference_type   = std::ptrdiff_t;
+    using pointer           = unsigned int*;
+    using reference         = unsigned int&;
+    using iterator_category = std::random_access_iterator_tag;
+
+    unsigned int* ptr;
+
+    __device__ reference operator*() const
+    {
+        return *ptr;
+    }
+};
+
+// The int stored into an unsigned array and the non-pointer load both take the iterator overloads.
+__global__
+void thread_iterator_kernel(unsigned int* output, unsigned int* loaded)
+{
+    rocprim::thread_store(output + threadIdx.x, 1);
+    loaded[threadIdx.x] = rocprim::thread_load(thread_load_pointer_iterator{output + threadIdx.x});
+}
+
+TEST(RocprimThreadIteratorTests, StoreAndLoad)
+{
+    int device_id = test_common_utils::obtain_device_from_ctest();
+    SCOPED_TRACE(testing::Message() << "with device_id= " << device_id);
+    HIP_CHECK(hipSetDevice(device_id));
+
+    constexpr unsigned int size = 64;
+
+    // The first half is stored to, the second half receives the loaded values
+    unsigned int* data;
+    HIP_CHECK(hipMalloc(&data, 2 * size * sizeof(unsigned int)));
+    HIP_CHECK(hipMemset(data, 0, 2 * size * sizeof(unsigned int)));
+
+    hipLaunchKernelGGL(HIP_KERNEL_NAME(thread_iterator_kernel), 1, size, 0, 0, data, data + size);
+    HIP_CHECK(hipGetLastError());
+
+    std::vector<unsigned int> result(2 * size);
+    HIP_CHECK(hipMemcpy(result.data(), data, result.size() * sizeof(unsigned int), hipMemcpyDeviceToHost));
+    for(size_t i = 0; i < result.size(); i++)
+    {
+        ASSERT_EQ(result[i], 1u) << "where index = " << i;
+    }
+
+    HIP_CHECK(hipFree(data));
 }
 
 template<
