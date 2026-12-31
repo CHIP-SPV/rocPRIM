@@ -132,8 +132,7 @@ typename std::iterator_traits<InputIteratorT>::value_type
 thread_load(InputIteratorT itr)
 {
     using T = typename std::iterator_traits<InputIteratorT>::value_type;
-    T retval = thread_load<MODIFIER>(&(*itr));
-    return *itr;
+    return detail::AsmThreadLoad<MODIFIER, T>(const_cast<T*>(&(*itr)));
 }
 
 /// \brief Load data using the default load instruction. No support for cache modified loads yet

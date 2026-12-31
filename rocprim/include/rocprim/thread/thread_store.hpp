@@ -134,7 +134,7 @@ ROCPRIM_DEVICE ROCPRIM_INLINE void thread_store(
     OutputIteratorT itr,
     T               val)
 {
-    thread_store<MODIFIER>(&(*itr), val);
+    detail::AsmThreadStore<MODIFIER, typename std::remove_reference<decltype(*itr)>::type>(&(*itr), val);
 }
 
 /// \brief Store data using the default load instruction. No support for cache modified stores yet
